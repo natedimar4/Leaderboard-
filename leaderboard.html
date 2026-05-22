@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Task Completion Leaderboard</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:       #0f1117;
+      --surface:  #1a1d27;
+      --border:   #2a2d3a;
+      --accent:   #6c8ef5;
+      --text:     #e8eaf0;
+      --muted:    #7a7f9a;
+      --gold:     #f5c842;
+      --silver:   #b0b8c8;
+      --bronze:   #d4845a;
+      --positive: #4ade80;
+      --zero:     #4a4f6a;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      min-height: 100vh;
+      padding: 32px 20px 60px;
+    }
+
+    .header {
+      max-width: 720px;
+      margin: 0 auto 36px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .header-left h1 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.02em; }
+    .header-left p  { margin-top: 4px; font-size: 0.82rem; color: var(--muted); }
+
+    #refresh-btn {
+      flex-shrink: 0;
+      background: var(--accent); color: #fff;
+      border: none; border-radius: 8px;
+      padding: 9px 18px; font-size: 0.88rem; font-weight: 600;
+      cursor: pointer; transition: opacity 0.15s, transform 0.1s; white-space: nowrap;
+    }
+    #refresh-btn:hover  { opacity: 0.88; }
+    #refresh-btn:active { transform: scale(0.97); }
+    #refresh-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    #status { max-width: 720px; margin: 0 auto 20px; font-size: 0.8rem; color: var(--muted); min-height: 18px; }
+
+    #board { max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+
+    .entry {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; padding: 16px 20px;
+      display: flex; align-items: center; gap: 16px;
+      transition: border-color 0.15s;
+    }
+    .entry:hover { border-color: #3a3f5a; }
+
+    .rank {
+      width: 32px; height: 32px; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 0.78rem; font-weight: 700; flex-shrink: 0;
+      background: var(--border); color: var(--muted);
+    }
+    .rank.r1 { background: rgba(245,200,66,0.15);  color: var(--gold);   border: 1px solid rgba(245,200,66,0.35); }
+    .rank.r2 { background: rgba(176,184,200,0.12); color: var(--silver); border: 1px solid rgba(176,184,200,0.3); }
+    .rank.r3 { background: rgba(212,132,90,0.12);  color: var(--bronze); border: 1px solid rgba(212,132,90,0.3); }
+
+    .info { flex: 1; min-width: 0; }
+    .contributor-name { font-size: 1rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .breakdown { margin-top: 4px; display: flex; gap: 14px; }
+    .breakdown span { font-size: 0.74rem; color: var(--muted); }
+    .breakdown span strong { color: #9aa3c2; font-weight: 600; }
+
+    .score { font-size: 1.55rem; font-weight: 800; letter-spacing: -0.03em; min-width: 52px; text-align: right; flex-shrink: 0; }
+    .score.positive { color: var(--positive); }
+    .score.zero     { color: var(--zero); }
+
+    .section-label {
+      max-width: 720px; margin: 24px auto 4px;
+      font-size: 0.72rem; font-weight: 600;
+      text-transform: uppercase; letter-spacing: 0.08em;
+      color: var(--muted); padding: 0 4px;
+    }
+
+    .state-msg { max-width: 720px; margin: 60px auto; text-align: center; color: var(--muted); font-size: 0.95rem; }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .spinner {
+      width: 28px; height: 28px;
+      border: 3px solid var(--border); border-top-color: var(--accent);
+      border-radius: 50%; animation: spin 0.7s linear infinite; margin: 0 auto 16px;
+    }
+  </style>
+</head>
+<body>
+
+<div class="header">
+  <div class="header-left">
+    <h1>Task Completion Leaderboard</h1>
+    <p id="last-updated">Loading&hellip;</p>
+  </div>
+  <button id="refresh-btn" onclick="loadData()">&#8635; Refresh</button>
+</div>
+
+<div id="status"></div>
+<div id="board"><div class="state-msg"><div class="spinner"></div>Fetching sheets&hellip;</div></div>
+
+<script>
+// ── Config ───────────────────────────────────────────────────────────────────
+var LIVE_ID = '1uhSy4ISikJ9l9Jym9h5UkOV9phUknDsuxOY73dLRbns';
+var BASE_ID = '1J3X-Mn91Ujm7Md9EjZe1CvoN4Y1UtkEBmXH6dO97YOI';
+
+// Scoring columns (0-based)
+// model decomp : col C (2) contributor | col F (5)  completion flag
+// Claim sheet  : col C (2) contributor | col M (12) "Task Completed"
+// New Onboards : col C (2) contributor | col J (9)  "Task Completed"
+var DECOMP_NC=2, DECOMP_FC=5;
+var CLAIM_NC=2,  CLAIM_FC=12;
+var ONBRD_NC=2,  ONBRD_FC=9;
+
+// Non-contributor rows to ignore anywhere
+var EXCLUDE = new Set(['end', '(repeated task) richards c', 'total', 'contributor']);
+
+// Confirmed same-person variants -> canonical name
+var NAME_MAP = {
+  'elliot s - lw hold': 'Elliot S',
+  'antoniio v':         'Antonio V',
+  'jacob c':            'Jacob Coran',
+};
+
+// ── JSONP loader ─────────────────────────────────────────────────────────────
+// Uses <script> tags — works from file:// (no CORS).
+// Google's gviz always wraps: google.visualization.Query.setResponse({reqId,...})
+// We dispatch by reqId so parallel fetches work safely.
+
+var _pending = {};
+var _reqId   = 0;
+
+window.google = window.google || {};
+window.google.visualization = window.google.visualization || {};
+window.google.visualization.Query = window.google.visualization.Query || {};
+window.google.visualization.Query.setResponse = function(res) {
+  var h = _pending[res.reqId];
+  if (h) { delete _pending[res.reqId]; h(res); }
+};
+
+function fetchSheet(sheetId, tab) {
+  return new Promise(function(resolve, reject) {
+    var id     = String(_reqId++);
+    var script = document.createElement('script');
+    var timer  = setTimeout(function() {
+      delete _pending[id]; script.remove();
+      reject(new Error('Timeout: ' + tab));
+    }, 20000);
+
+    _pending[id] = function(res) {
+      clearTimeout(timer); script.remove();
+      if (res.status !== 'ok') {
+        var msg = res.errors && res.errors[0] && res.errors[0].detailed_message;
+        reject(new Error('"' + tab + '": ' + (msg || 'error')));
+        return;
+      }
+      // gviz rows[0] = sheet header row; rows[1+] = data
+      var rows = (res.table.rows || []).map(function(r) {
+        return (r.c || []).map(function(cell) {
+          if (!cell || cell.v == null) return '';
+          if (typeof cell.v === 'boolean') return cell.v ? 'TRUE' : 'FALSE';
+          return String(cell.v);
+        });
+      });
+      resolve(rows);
+    };
+
+    script.src =
+      'https://docs.google.com/spreadsheets/d/' + sheetId +
+      '/gviz/tq?tqx=reqId:' + id + ';out:json&sheet=' + encodeURIComponent(tab);
+    script.onerror = function() {
+      clearTimeout(timer); delete _pending[id];
+      reject(new Error('Network error: ' + tab));
+    };
+    document.head.appendChild(script);
+  });
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+function norm(raw) {
+  var t = (raw || '').trim();
+  return NAME_MAP[t.toLowerCase()] || t;
+}
+
+function isExcluded(name) {
+  return !name || EXCLUDE.has(name.toLowerCase());
+}
+
+// Count TRUE values in flagCol, keyed by normalised contributor name
+function countByContributor(rows, nc, fc) {
+  var map = {};
+  rows.slice(1).forEach(function(row) {
+    var name = norm(row[nc]);
+    if (isExcluded(name)) return;
+    map[name] = (map[name] || 0) + (row[fc] === 'TRUE' ? 1 : 0);
+  });
+  return map;
+}
+
+// Extract the master contributor list from:
+//   - model decomp col C (all rows with a name)
+//   - Non-Decomp Summary col B (existing) and col N/index 13 (new onboards)
+function extractMasterNames(decompRows, summaryRows) {
+  var names = new Set();
+
+  // All claimed-by names in model decomp
+  decompRows.slice(1).forEach(function(row) {
+    var n = norm(row[2]);
+    if (!isExcluded(n)) names.add(n);
+  });
+
+  // Non-Decomp Summary: col B (index 1) = existing, col N (index 13) = new onboards
+  summaryRows.forEach(function(row) {
+    [1, 13].forEach(function(idx) {
+      var n = norm(row[idx]);
+      if (!isExcluded(n)) names.add(n);
+    });
+  });
+
+  return names;
+}
+
+// ── Main ──────────────────────────────────────────────────────────────────────
+async function loadData() {
+  var btn     = document.getElementById('refresh-btn');
+  var board   = document.getElementById('board');
+  var status  = document.getElementById('status');
+  var updated = document.getElementById('last-updated');
+
+  btn.disabled = true;
+  btn.textContent = '↻ Loading…';
+  board.innerHTML = '<div class="state-msg"><div class="spinner"></div>Fetching sheets…</div>';
+  status.textContent = '';
+
+  try {
+    var sheets = await Promise.all([
+      // Scoring sheets (live)
+      fetchSheet(LIVE_ID, 'model decomp'),
+      fetchSheet(LIVE_ID, 'Claim sheet'),
+      fetchSheet(LIVE_ID, 'New Onboards'),
+      // Scoring sheets (baseline)
+      fetchSheet(BASE_ID, 'model decomp'),
+      fetchSheet(BASE_ID, 'Claim sheet'),
+      fetchSheet(BASE_ID, 'New Onboards'),
+      // Master name sources
+      fetchSheet(LIVE_ID, 'Non-Decomp Summary'),
+    ]);
+
+    var lD=sheets[0], lC=sheets[1], lN=sheets[2];
+    var bD=sheets[3], bC=sheets[4], bN=sheets[5];
+    var summary=sheets[6];
+
+    // Score maps
+    var cLD=countByContributor(lD,DECOMP_NC,DECOMP_FC);
+    var cLC=countByContributor(lC,CLAIM_NC, CLAIM_FC);
+    var cLN=countByContributor(lN,ONBRD_NC, ONBRD_FC);
+    var cBD=countByContributor(bD,DECOMP_NC,DECOMP_FC);
+    var cBC=countByContributor(bC,CLAIM_NC, CLAIM_FC);
+    var cBN=countByContributor(bN,ONBRD_NC, ONBRD_FC);
+
+    // Master name list: union of model decomp col C + Non-Decomp Summary cols B & N
+    // This ensures every known contributor appears even if their task count is 0
+    var masterNames = extractMasterNames(lD, summary);
+
+    // Also pull in anyone from scoring maps not already in master (safety net)
+    [cLD,cLC,cLN,cBD,cBC,cBN].forEach(function(m) {
+      Object.keys(m).forEach(function(n) { masterNames.add(n); });
+    });
+
+    var entries = [];
+    masterNames.forEach(function(name) {
+      var live = (cLD[name]||0)+(cLC[name]||0)+(cLN[name]||0);
+      var base = (cBD[name]||0)+(cBC[name]||0)+(cBN[name]||0);
+      entries.push({ name: name, liveTotal: live, baseTotal: base, score: live - base });
+    });
+
+    entries.sort(function(a, b) {
+      return b.score    !== a.score    ? b.score    - a.score    :
+             b.liveTotal !== a.liveTotal ? b.liveTotal - a.liveTotal :
+             a.name.localeCompare(b.name);
+    });
+
+    renderBoard(entries);
+
+    var now = new Date();
+    updated.textContent = 'Last updated ' +
+      now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    status.textContent =
+      entries.filter(function(e){ return e.score > 0; }).length +
+      ' active · ' + entries.length + ' total contributors';
+
+  } catch(err) {
+    board.innerHTML = '<div class="state-msg">&#9888; Failed to load: ' + err.message + '</div>';
+    updated.textContent = 'Update failed';
+    console.error(err);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '↻ Refresh';
+  }
+}
+
+// ── Render ────────────────────────────────────────────────────────────────────
+function renderBoard(entries) {
+  var board = document.getElementById('board');
+  board.innerHTML = '';
+
+  var active   = entries.filter(function(e){ return e.score > 0; });
+  var inactive = entries.filter(function(e){ return e.score <= 0; }); // ALL remaining, including zero-task contributors
+
+  if (active.length === 0 && inactive.length === 0) {
+    board.innerHTML = '<div class="state-msg">No contributors found.</div>';
+    return;
+  }
+
+  active.forEach(function(e, i) { board.appendChild(makeCard(e, i + 1)); });
+
+  if (inactive.length > 0) {
+    var sep = document.createElement('div');
+    sep.className = 'section-label';
+    sep.textContent = 'No new tasks since baseline';
+    board.appendChild(sep);
+
+    var sub = document.createElement('div');
+    sub.style.cssText = 'display:flex;flex-direction:column;gap:10px';
+    inactive.forEach(function(e){ sub.appendChild(makeCard(e, null)); });
+    board.appendChild(sub);
+  }
+}
+
+function makeCard(e, rank) {
+  var card = document.createElement('div');
+  card.className = 'entry';
+
+  var rankEl = document.createElement('div');
+  rankEl.className = 'rank' + (rank===1?' r1':rank===2?' r2':rank===3?' r3':'');
+  rankEl.textContent = rank !== null ? '#' + rank : '–';
+  card.appendChild(rankEl);
+
+  var info = document.createElement('div');
+  info.className = 'info';
+
+  var nameEl = document.createElement('div');
+  nameEl.className = 'contributor-name';
+  nameEl.textContent = e.name;
+  info.appendChild(nameEl);
+
+  var bd = document.createElement('div');
+  bd.className = 'breakdown';
+  bd.innerHTML = '<span>Baseline: <strong>' + e.baseTotal + '</strong></span>' +
+                 '<span>Current: <strong>'  + e.liveTotal + '</strong></span>';
+  info.appendChild(bd);
+  card.appendChild(info);
+
+  var scoreEl = document.createElement('div');
+  scoreEl.className = 'score ' + (e.score > 0 ? 'positive' : 'zero');
+  scoreEl.textContent = e.score > 0 ? '+' + e.score : String(e.score);
+  card.appendChild(scoreEl);
+
+  return card;
+}
+
+// ── Boot ──────────────────────────────────────────────────────────────────────
+loadData();
+</script>
+
+</body>
+</html>
